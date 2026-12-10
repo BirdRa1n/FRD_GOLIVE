@@ -1,11 +1,87 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell } from "electron";
 
 import { fetchConfig, readLogUpload, writeVencordConfig } from "./lib/config.js";
 import { downloadInstallerCli, ensureBundledDist, runInject } from "./lib/inject.js";
 import { userDataDir } from "./lib/paths.js";
-import { cachedIconDataUrl, loadPrefs, rememberHost } from "./lib/store.js";
-import { currentUpdateState, initUpdater, openReleasePage, setBusy } from "./lib/updater.js";
+import { cachedIconDataUrl, hasAutoApply, loadPrefs, rememberHost, requestAutoApply, takeAutoApply } from "./lib/store.js";
+import { checkForUpdatesNow, currentUpdateState, initUpdater, onUpdateState, openReleasePage, setBusy } from "./lib/updater.js";
+
+// ── frdgolive:// ────────────────────────────────────────────────────────────────
+// O plugin no Discord abre frdgolive://update quando sai uma versão nova: o app se
+// atualiza (electron-updater) e, já na versão nova, reaplica a modificação sozinho.
+const PROTOCOL = "frdgolive";
+
+let mainWindow: BrowserWindow | null = null;
+let loaded = false;
+
+if (process.defaultApp) {
+    // `electron .` em desenvolvimento: o SO precisa chamar o electron com o caminho do app.
+    if (process.argv[1]) app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [resolve(process.argv[1])]);
+} else {
+    app.setAsDefaultProtocolClient(PROTOCOL);
+}
+
+function findDeepLink(argv: string[]): string | undefined {
+    return argv.find(a => a.toLowerCase().startsWith(PROTOCOL + "://"));
+}
+
+function handleDeepLink(url: string): void {
+    let action = "";
+    try { action = (new URL(url).hostname || new URL(url).pathname.replace(/^\/+/, "")).toLowerCase(); }
+    catch { return; }
+    if (action !== "update") return;
+    requestAutoApply();
+    if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+    } else if (app.isReady()) {
+        createWindow(); // macOS: app aberto sem janela — o check ao carregar segue o pedido
+        return;
+    }
+    // Abertura a frio: o initUpdater checa ao carregar a janela e o pedido já está salvo.
+    if (loaded) checkForUpdatesNow();
+}
+
+// Uma instância só: a segunda (aberta pelo link no Windows/Linux) passa o link para esta.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+    app.quit();
+} else {
+    app.on("second-instance", (_e, argv) => {
+        const link = findDeepLink(argv);
+        if (link) handleDeepLink(link);
+        else if (mainWindow) { mainWindow.show(); mainWindow.focus(); }
+    });
+    // macOS: o link chega por evento (também antes do ready, na abertura a frio).
+    app.on("open-url", (event, url) => {
+        event.preventDefault();
+        handleDeepLink(url);
+    });
+    const coldLink = findDeepLink(process.argv);
+    if (coldLink) handleDeepLink(coldLink);
+}
+
+onUpdateState(s => {
+    if (!hasAutoApply()) return;
+    switch (s.state) {
+        case "none":
+        case "disabled":
+        case "error":
+            // Já na última versão (ou sem como checar): reaplica o que este app traz.
+            if (takeAutoApply()) mainWindow?.webContents.send("auto-apply");
+            break;
+        case "manual":
+            // macOS sem Developer ID: não instala sozinho. Abre o download; o pedido fica salvo
+            // e a versão nova, ao abrir, reaplica a modificação.
+            openReleasePage();
+            break;
+        default:
+            // baixando/instalando: o app reinicia na versão nova e reaplica de lá.
+            break;
+    }
+});
 
 function normalizeHost(host: string): string {
     let h = (host || "").trim().replace(/\/+$/, "");
@@ -23,6 +99,9 @@ function createWindow(): void {
         ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
         webPreferences: { preload: join(__dirname, "preload.js") },
     });
+    mainWindow = win;
+    win.on("closed", () => { if (mainWindow === win) { mainWindow = null; loaded = false; } });
+    win.webContents.on("did-finish-load", () => { loaded = true; });
     // Sem menu em nenhum sistema (Menu.setApplicationMenu(null) no whenReady). No macOS,
     // sem o menu "Editar" os atalhos de edição e de janela param: tratamos aqui.
     if (process.platform === "darwin") {
@@ -50,6 +129,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+    if (!gotLock) return;
     // Sem a barra "File Edit View Window Help" (Windows/Linux) nem os menus do macOS.
     Menu.setApplicationMenu(null);
     createWindow();

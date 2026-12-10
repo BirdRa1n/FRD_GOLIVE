@@ -5,6 +5,8 @@ import { app } from "electron";
 
 export interface Prefs {
     host?: string;
+    /** Quando o Discord pediu (frdgolive://update) para atualizar e reaplicar a modificação. */
+    autoApplyAt?: number;
 }
 
 function dir(): string {
@@ -31,6 +33,28 @@ export function rememberHost(host: string): void {
     const prev = loadPrefs();
     if (prev.host === host) return;
     savePrefs({ ...prev, host });
+}
+
+// O pedido vale por um tempo: sobrevive ao reinício do auto-update (o app novo reaplica),
+// mas não dispara uma aplicação surpresa dias depois.
+const AUTO_APPLY_TTL_MS = 30 * 60 * 1000;
+
+export function requestAutoApply(): void {
+    savePrefs({ ...loadPrefs(), autoApplyAt: Date.now() });
+}
+
+/** true (e limpa o pedido) se houver um pedido de auto-aplicação ainda válido. */
+export function takeAutoApply(): boolean {
+    const prefs = loadPrefs();
+    if (!prefs.autoApplyAt) return false;
+    const valid = Date.now() - prefs.autoApplyAt < AUTO_APPLY_TTL_MS;
+    savePrefs({ ...prefs, autoApplyAt: undefined });
+    return valid;
+}
+
+export function hasAutoApply(): boolean {
+    const at = loadPrefs().autoApplyAt;
+    return !!at && Date.now() - at < AUTO_APPLY_TTL_MS;
 }
 
 export async function cachedIconDataUrl(url: string): Promise<string | undefined> {

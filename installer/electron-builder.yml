@@ -28,6 +28,13 @@ publish:
   repo: FRD_GOLIVE
   releaseType: release
 
+# frdgolive:// — o plugin no Discord abre frdgolive://update para o app se atualizar e
+# reaplicar a modificação (Info.plist no macOS, registro no NSIS, MimeType no .desktop).
+protocols:
+  - name: FRD GoLive
+    schemes:
+      - frdgolive
+
 mac:
   category: public.app-category.utilities
   icon: build/icon.png

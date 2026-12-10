@@ -20,6 +20,11 @@ export const settings = definePluginSettings({
         default: true,
         onChange: (on: boolean) => updateCheckListener?.(on),
     },
+    autoInstallUpdate: {
+        type: OptionType.BOOLEAN,
+        description: "Quando sair uma versão nova, abrir o instalador do FRD GoLive sozinho (depois de 5 segundos) para baixar a atualização e reaplicar a modificação. Desligado: só avisa e você atualiza quando quiser.",
+        default: true,
+    },
     logUpload: {
         type: OptionType.BOOLEAN,
         description: "Enviar os logs do Discord (console, conexão e estatísticas de mídia, sem tokens) para o servidor dos admins a cada 5 minutos. Desligar impossibilita a gente de achar eventuais erros.",

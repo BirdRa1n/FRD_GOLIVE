@@ -19,9 +19,26 @@ let busy = false; // aplicando a modificação: não reiniciar no meio
 let pendingInstall = false;
 let availableVersion = "";
 
+const listeners: ((s: UpdateState) => void)[] = [];
+
 function emit(s: UpdateState): void {
     last = s;
     win?.webContents.send("update-status", s);
+    for (const fn of listeners) fn(s);
+}
+
+export function onUpdateState(fn: (s: UpdateState) => void): void {
+    listeners.push(fn);
+}
+
+/** Checa de novo (pedido do Discord via frdgolive://update). Sem auto-update: só repete o estado. */
+export function checkForUpdatesNow(): void {
+    if (last.state === "disabled") {
+        emit(last);
+        return;
+    }
+    if (last.state === "checking" || last.state === "downloading" || last.state === "installing") return;
+    autoUpdater.checkForUpdates().catch(err => emit({ state: "error", message: String(err?.message ?? err) }));
 }
 
 export function currentUpdateState(): UpdateState {
@@ -47,7 +64,7 @@ export function initUpdater(window: BrowserWindow): void {
     win = window;
 
     if (!app.isPackaged || process.env.FRD_DISABLE_UPDATES === "1") {
-        emit({ state: "disabled" });
+        window.webContents.once("did-finish-load", () => emit({ state: "disabled" }));
         return;
     }
 

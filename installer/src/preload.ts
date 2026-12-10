@@ -24,4 +24,8 @@ contextBridge.exposeInMainWorld("installer", {
         ipcRenderer.on("update-status", (_e, s: UpdateState) => cb(s));
     },
     openRelease: () => ipcRenderer.invoke("open-release"),
+    /** O Discord pediu (frdgolive://update) para reaplicar a modificação. */
+    onAutoApply: (cb: () => void) => {
+        ipcRenderer.on("auto-apply", () => cb());
+    },
 });

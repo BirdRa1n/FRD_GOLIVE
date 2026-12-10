@@ -155,6 +155,12 @@ curl -s http://localhost:8090/config   # nativeStreamEndpoint (host/dstream) + m
   with the non-draft, non-prerelease GitHub releases and shows the newer releases' markdown
   changelogs (Discord `Parser`) + a notice bar. Keep `version.ts` equal to
   `installer/package.json` when bumping. Release notes are what users read: write them well.
+  The modal (scrollable changelog box) counts down 5 s and opens `frdgolive://update`
+  (`native.ts` `openInstaller`, fixed URL; falls back to the release page when no app owns the
+  scheme) unless the `autoInstallUpdate` setting is off. The installer registers the scheme
+  (`electron-builder.yml` `protocols` + `setAsDefaultProtocolClient`, single-instance), saves an
+  auto-apply request (`store.ts`, 30 min TTL), self-updates, and once on the latest version
+  re-applies the mod with the saved host (macOS unsigned: opens the release page instead).
 - **Client logs** (`client/src/logCollector.ts` → `native.ts` → `server/src/clientLogs.ts`):
   on by default (`logUpload`), sent every 5 min, opt-out warns the user. `data:` URIs must
   stay scrubbed: they carry the screen thumbnail. See [docs/CLIENT-LOGS.md](docs/CLIENT-LOGS.md).

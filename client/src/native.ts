@@ -1,6 +1,6 @@
 
 import { RendererSettings } from "@main/settings";
-import { app, desktopCapturer, type IpcMainInvokeEvent, session } from "electron";
+import { app, desktopCapturer, type IpcMainInvokeEvent, session, shell } from "electron";
 import { readFileSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
@@ -430,5 +430,20 @@ export async function releasesFetch(_: IpcMainInvokeEvent): Promise<ReleaseCheck
         return { ok: false, error: e instanceof Error ? e.message : String(e) };
     } finally {
         clearTimeout(timer);
+    }
+}
+
+// Abre o instalador do FRD GoLive pelo protocolo que ele registra (frdgolive://, a partir do
+// installer 2.1.2): ele se atualiza e reaplica a modificação. URL fixa — o renderer não escolhe
+// o destino. false = nenhum app trata o protocolo (installer antigo ou não instalado).
+const INSTALLER_UPDATE_URL = "frdgolive://update";
+
+export async function openInstaller(_: IpcMainInvokeEvent): Promise<boolean> {
+    try {
+        if (!app.getApplicationNameForProtocol(INSTALLER_UPDATE_URL)) return false;
+        await shell.openExternal(INSTALLER_UPDATE_URL);
+        return true;
+    } catch {
+        return false;
     }
 }

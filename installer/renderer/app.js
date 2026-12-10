@@ -110,7 +110,7 @@ function renderLogUpload() {
 
 logUploadToggle.addEventListener("change", renderLogUpload);
 
-api.defaults().then(d => {
+const defaultsReady = api.defaults().then(d => {
     logUploadToggle.setAttribute("aria-checked", String(d.logUpload !== false));
     renderLogUpload();
     $("version").textContent = d.version ? `FRD GoLive Instalador v${d.version}` : "";
@@ -199,6 +199,24 @@ applyBtn.addEventListener("click", async () => {
         applyBtn.textContent = "Aplicar modificação";
         $("progress").hidden = true;
     }
+});
+
+// Pedido do Discord (frdgolive://update): o app já está na versão mais nova — reaplica
+// a modificação com o host salvo, como se a pessoa tivesse clicado em "Aplicar".
+api.onAutoApply(() => {
+    defaultsReady.then(() => {
+        if (!$("step-done").hidden) {
+            $("step-done").hidden = true;
+            $("step-config").hidden = false;
+        }
+        if (!currentHost()) {
+            say("Atualização pedida pelo Discord: informe o host do servidor e clique em Aplicar.", "err");
+            hostInput.focus();
+            return;
+        }
+        say("Atualização pedida pelo Discord — reaplicando a modificação…");
+        applyBtn.click();
+    });
 });
 
 $("open-hub").addEventListener("click", () => api.openHub(currentHost()));
