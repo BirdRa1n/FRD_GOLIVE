@@ -1,6 +1,6 @@
 {
   "name": "frd-golive-installer",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Instalador FRD GoLive — aplica a modificação no Discord (Mac/Windows/Linux).",
   "main": "dist/main.js",
@@ -15,17 +15,17 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "electron": "^45.5.0",
-    "electron-builder": "^26.18.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },
   "allowScripts": {
-    "electron@45.5.0": true,
+    "electron@45.7.0": true,
     "esbuild@0.28.2": true
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.12"
   },
   "homepage": "https://github.com/BirdRa1n/FRD_GOLIVE"
 }

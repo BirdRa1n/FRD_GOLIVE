@@ -1,7 +1,7 @@
 // Versão do FRD GoLive embutida no plugin. O build (installer/scripts/build-vencord-dist.mjs)
 // reescreve este arquivo na cópia do plugin com a versão da tag/do installer/package.json —
 // mantenha igual ao installer/package.json ao trocar a versão.
-export const FRD_VERSION = "2.1.0";
+export const FRD_VERSION = "2.1.1";
 
 /** Repositório (owner/name) cujas releases o plugin consulta para avisar de atualização. */
 export const FRD_REPO = "BirdRa1n/FRD_GOLIVE";
