@@ -4,7 +4,9 @@ import { WebSocket } from "ws";
 const { DISCORD_BOT_TOKEN = "", DISCORD_GATEWAY_URL = "" } = process.env;
 
 const GATEWAY_URL = DISCORD_GATEWAY_URL || "wss://gateway.discord.gg/?v=10&encoding=json";
-const INTENTS = (1 << 0) | (1 << 2);
+// GUILDS (1 << 0) | GUILD_VOICE_STATES (1 << 7). Sem o segundo, só chega o snapshot do
+// GUILD_CREATE: quem entra na call depois nunca é resolvido e cai com 4004.
+const INTENTS = (1 << 0) | (1 << 7);
 const MAX_BACKOFF_MS = 30_000;
 const FATAL_CLOSES = new Set([4004, 4010, 4011]);
 const VOICES_MAX = 5_000;
