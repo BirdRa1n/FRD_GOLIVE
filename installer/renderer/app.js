@@ -177,8 +177,20 @@ applyBtn.addEventListener("click", async () => {
     $("progress").hidden = false;
     setLink("applying");
     say("Buscando a config no servidor e aplicando a modificação…");
+    $("perm-box").hidden = true;
     try {
         const r = await api.apply(host, logUploadOn());
+        if (!r.ok) {
+            setLink("err");
+            if (r.detail) console.warn("[FRD GoLive] saída do instalador do Vencord:\n" + r.detail);
+            if (r.reason === "mac-full-disk") {
+                say("Falta permissão no macOS: libere o Acesso Total ao Disco (veja abaixo).", "err");
+                $("perm-box").hidden = false;
+            } else {
+                say("Falha: " + r.message, "err");
+            }
+            return;
+        }
         $("done-msg").textContent = `Servidor ${r.domain} · transporte ${r.transport}. Reinicie o Discord se ele estiver aberto.`;
         const channels = lastProbe && (lastProbe.authMode === "channels" || lastProbe.authMode === "both");
         $("done-caption").textContent = channels
@@ -220,6 +232,8 @@ api.onAutoApply(() => {
 });
 
 $("open-hub").addEventListener("click", () => api.openHub(currentHost()));
+$("perm-settings").addEventListener("click", () => api.openFullDiskSettings());
+$("perm-relaunch").addEventListener("click", () => api.relaunchAndApply());
 $("restart").addEventListener("click", () => {
     $("step-done").hidden = true;
     $("step-config").hidden = false;

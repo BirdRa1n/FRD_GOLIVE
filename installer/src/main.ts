@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell } from "electron";
 
 import { fetchConfig, readLogUpload, writeVencordConfig } from "./lib/config.js";
-import { downloadInstallerCli, ensureBundledDist, runInject } from "./lib/inject.js";
+import { downloadInstallerCli, ensureBundledDist, InjectError, runInject } from "./lib/inject.js";
 import { userDataDir } from "./lib/paths.js";
 import { cachedIconDataUrl, hasAutoApply, loadPrefs, rememberHost, requestAutoApply, takeAutoApply } from "./lib/store.js";
 import { checkForUpdatesNow, currentUpdateState, initUpdater, onUpdateState, openReleasePage, setBusy } from "./lib/updater.js";
@@ -203,11 +203,29 @@ ipcMain.handle("apply", async (_e, host: string, logUpload: boolean) => {
         ensureBundledDist();
         const domain = writeVencordConfig(userDataDir(), base, config, logUpload !== false);
         const cli = await downloadInstallerCli();
-        await runInject(cli);
+        try {
+            await runInject(cli);
+        } catch (e) {
+            // Motivo conhecido: devolve estruturado (um throw no IPC vira só texto).
+            if (e instanceof InjectError) return { ok: false, reason: e.reason, message: e.message, detail: e.detail };
+            throw e;
+        }
         return { ok: true, domain, transport: config.transport };
     } finally {
         setBusy(false);
     }
+});
+
+// Ajustes do Sistema → Privacidade e Segurança → Acesso Total ao Disco.
+ipcMain.handle("open-full-disk-settings", () => {
+    if (process.platform === "darwin") return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+});
+
+// O macOS só aplica o Acesso Total ao Disco num processo novo: reabre e reaplica sozinho.
+ipcMain.handle("relaunch-and-apply", () => {
+    requestAutoApply();
+    app.relaunch();
+    app.exit(0);
 });
 
 ipcMain.handle("open-hub", (_e, host: string) => {

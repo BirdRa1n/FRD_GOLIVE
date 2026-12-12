@@ -153,6 +153,16 @@
           <button class="btn btn-prominent btn-lg btn-block" id="apply">Aplicar modificação</button>
           <div class="progress indeterminate" id="progress" hidden><i></i></div>
           <p class="caption" id="log" role="status"></p>
+          <div class="notice danger" id="perm-box" hidden role="alert">
+            <i data-icon="alert"></i>
+            <div class="stack grow" style="--gap:10px">
+              <span><b>O macOS bloqueou o acesso aos arquivos do Discord.</b> Em <b>Ajustes do Sistema → Privacidade e Segurança → Acesso Total ao Disco</b>, ative o <b>FRD GoLive</b> (se ele não estiver na lista, clique em <b>+</b> e escolha o app em Aplicativos). Depois clique em <b>Reabrir e aplicar</b>.</span>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-sm" id="perm-settings">Abrir Ajustes</button>
+                <button class="btn btn-sm btn-prominent" id="perm-relaunch">Reabrir e aplicar</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

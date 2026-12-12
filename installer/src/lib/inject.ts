@@ -34,6 +34,45 @@ export async function downloadInstallerCli(): Promise<string> {
     return file;
 }
 
+export type InjectFailure = "mac-full-disk" | "no-discord" | "failed";
+
+/** Falha do instalador do Vencord, já com o motivo entendido (a UI orienta a pessoa). */
+export class InjectError extends Error {
+    constructor(message: string, readonly reason: InjectFailure, readonly detail: string) {
+        super(message);
+    }
+}
+
+const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
+const TAIL_LINES = 40;
+
+function explain(code: number | null, output: string): InjectError {
+    const lines = output.replace(ANSI, "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const detail = lines.slice(-TAIL_LINES).join("\n");
+    // macOS: o Discord novo fica em ~/Library/Application Support/discord, pasta protegida
+    // (dados de outro app). Sem Acesso Total ao Disco o CLI nem lista a pasta → "No Discord install found".
+    if (process.platform === "darwin" && /operation not permitted/i.test(output)) {
+        return new InjectError(
+            "O macOS bloqueou o acesso aos arquivos do Discord. Libere o Acesso Total ao Disco para o FRD GoLive e reabra o app.",
+            "mac-full-disk",
+            detail,
+        );
+    }
+    if (/no discord install found/i.test(output)) {
+        return new InjectError(
+            "Discord não encontrado neste computador. Instale o Discord (e abra-o uma vez) antes de aplicar.",
+            "no-discord",
+            detail,
+        );
+    }
+    const last = [...lines].reverse().find(l => /error|fail|erro/i.test(l)) ?? lines.at(-1);
+    return new InjectError(
+        `o instalador saiu com código ${code}${last ? `: ${last}` : ""} (feche o Discord e tente de novo)`,
+        "failed",
+        detail,
+    );
+}
+
 export function runInject(cliPath: string, opts: { branch?: string; location?: string; } = {}): Promise<void> {
     const branch = opts.branch || process.env.FRD_DISCORD_BRANCH || "auto";
     const args = ["-install", "-branch", branch];
@@ -46,11 +85,18 @@ export function runInject(cliPath: string, opts: { branch?: string; location?: s
                 VENCORD_USER_DATA_DIR: userDataDir(),
                 VENCORD_DEV_INSTALL: "1",
             },
-            stdio: "inherit",
+            stdio: ["ignore", "pipe", "pipe"],
         });
-        child.on("exit", code => (code === 0
-            ? resolve()
-            : reject(new Error(`o instalador saiu com código ${code} (feche o Discord e tente de novo)`))));
+        // Guarda a saída (para explicar a falha) e continua mostrando no console do app.
+        let output = "";
+        const keep = (chunk: Buffer, to: NodeJS.WriteStream) => {
+            const text = chunk.toString();
+            output = (output + text).slice(-64 * 1024);
+            try { to.write(text); } catch { /* app sem console (Windows empacotado) */ }
+        };
+        child.stdout.on("data", (c: Buffer) => keep(c, process.stdout));
+        child.stderr.on("data", (c: Buffer) => keep(c, process.stderr));
+        child.on("close", code => (code === 0 ? resolve() : reject(explain(code, output))));
         child.on("error", reject);
     });
 }
