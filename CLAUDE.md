@@ -133,6 +133,15 @@ curl -s http://localhost:8090/config   # nativeStreamEndpoint (host/dstream) + m
   flowing meanwhile. It used to close 4006, so every tunnel/proxy hiccup killed the Go
   Live. A socket with 4 missed pongs (20 s) is terminated as a zombie (then waits RESUME);
   leaving the call (bot gateway) drops a detached member at once.
+- **One dropped viewer used to drop everyone**: when a client's stream connection falls it sends
+  STREAM_PING and Discord broadcasts `STREAM_SERVER_UPDATE` to the whole stream; each client then
+  reconnects unconditionally. `nativeStreamRedirect.ts` swallows that event while the stream is
+  already `RTC_CONNECTED` to our endpoint. The trigger was the bot gateway asking for the wrong
+  intent (`1 << 2`; voice states are `1 << 7`): anyone who joined the call after the bot connected
+  was never resolved and got 4004 every ~20 s.
+- **Lost packets are resent by the server** (`server/src/nack.ts`): it keeps ~2 s of each streamer's
+  encrypted packets and answers the viewers' NACKs itself; only NACKs for packets that never reached
+  the server go to the streamer. The 5 s UDP log line shows `perdas pedidas=N reenviadas=N`.
 - **UDP buffers**: `NATIVE_STREAM_UDP_BUFFER_KB` (4096) — capped by the host's
   `net.core.rmem_max`; see `docs/RELAY-UDP.md` §2b. A streamer with no UDP for 5 s logs
   `SEM mídia UDP` (and `mídia voltou após Xs`).

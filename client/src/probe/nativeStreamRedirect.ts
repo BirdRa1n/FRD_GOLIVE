@@ -1,18 +1,40 @@
 
+import { findStoreLazy } from "@webpack";
 import { FluxDispatcher } from "@webpack/common";
 
 import { settings } from "../settings";
+
+const StreamRTCConnectionStore = findStoreLazy("StreamRTCConnectionStore");
 
 let endpoint = "";
 let installed = false;
 let wsPatched = false;
 
-function interceptor(action: { type?: string; endpoint?: string | null; streamKey?: string; }): boolean {
-    if (endpoint && action.type === "STREAM_SERVER_UPDATE") {
-        console.log("[FRD GoLive] transmissão nativa redirecionada:", action.streamKey, action.endpoint, "→", endpoint);
-        action.endpoint = endpoint;
+/**
+ * Quando a conexão de UMA pessoa cai, o Discord manda STREAM_SERVER_UPDATE para TODOS da
+ * transmissão, e o cliente reconecta sem olhar se já estava bem. Como o servidor é sempre o
+ * nosso, quem está conectado a ele não tem por que trocar.
+ */
+function alreadyConnected(streamKey: string | undefined): boolean {
+    if (!streamKey) return false;
+    try {
+        const conn = StreamRTCConnectionStore.getRTCConnection(streamKey);
+        return conn?.state === "RTC_CONNECTED" && isNativeStreamConnection(conn);
+    } catch {
+        return false; // na dúvida, deixa o Discord reconectar
     }
-    return false; // nunca bloqueia os eventos — só reescreve o endpoint
+}
+
+/** true = o evento não chega ao Discord. */
+function interceptor(action: { type?: string; endpoint?: string | null; streamKey?: string; }): boolean {
+    if (!endpoint || action.type !== "STREAM_SERVER_UPDATE") return false;
+    if (alreadyConnected(action.streamKey)) {
+        console.log("[FRD GoLive] troca de servidor ignorada (já conectado):", action.streamKey, action.endpoint);
+        return true;
+    }
+    console.log("[FRD GoLive] transmissão nativa redirecionada:", action.streamKey, action.endpoint, "→", endpoint);
+    action.endpoint = endpoint;
+    return false;
 }
 
 function patchIdentifyDave(): void {
