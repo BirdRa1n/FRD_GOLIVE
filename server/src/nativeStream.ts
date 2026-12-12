@@ -14,6 +14,7 @@ import { gatewayEnabled, onVoiceStateChange, voiceLocation } from "./botGateway.
 import { botConfigured, resolveChannelNames } from "./discord.js";
 import { store } from "./store.js";
 import { addActivity, pushMediaSample } from "./stats.js";
+import { ResendLimiter, RtpCache, serveNacks } from "./nack.js";
 import { parseHeaderExtensions, TwccRecorder } from "./twcc.js";
 
 const {
@@ -68,7 +69,7 @@ const SEQ_OPS = new Set<number>([OP.SPEAKING, OP.CLIENTS_CONNECT, OP.VIDEO, OP.C
 
 type VideoStream = Record<string, unknown> & { ssrc?: number; rtx_ssrc?: number; };
 
-interface UdpStats { packets: number; bytes: number; byPt: Record<string, number>; forwarded: number; }
+interface UdpStats { packets: number; bytes: number; byPt: Record<string, number>; forwarded: number; nacked: number; resent: number; }
 
 interface Member {
     ws: WebSocket;
@@ -95,6 +96,9 @@ interface Member {
     wantPixels: number;
     udp?: RemoteInfo;
     addrs: Set<string>;
+    /** Last packets this member sent, to answer the viewers' NACKs. */
+    sent: RtpCache;
+    resends: ResendLimiter;
     twcc: TwccRecorder;
     twccExtId?: number;
     extProbe: { packets: number; len2: Map<number, number>; seen: Map<number, number>; };
@@ -792,8 +796,10 @@ async function identify(ws: WebSocket, d: any): Promise<Member | null> {
     const base = nextSsrc; nextSsrc += 3;
     const m: Member = {
         ws, userId, room, audioSsrc: base, videoSsrc: base + 1, rtxSsrc: base + 2, seq: 0,
-        streamer: false, wantPixels: 0, stats: { packets: 0, bytes: 0, byPt: {}, forwarded: 0 }, decryptedSamples: 0,
+        streamer: false, wantPixels: 0, stats: { packets: 0, bytes: 0, byPt: {}, forwarded: 0, nacked: 0, resent: 0 }, decryptedSamples: 0,
         addrs: new Set(),
+        sent: new RtpCache(),
+        resends: new ResendLimiter(),
         twcc: new TwccRecorder(),
         twccExtId: NATIVE_STREAM_TWCC_EXT_ID ? Number(NATIVE_STREAM_TWCC_EXT_ID) : undefined,
         extProbe: { packets: 0, len2: new Map(), seen: new Map() },
@@ -1078,6 +1084,28 @@ function diagnose(m: Member, plain: Buffer | undefined, kind: string, ssrc: numb
     log(`decifrou ${codec} ssrc ${ssrc} de ${m.userId}: ${plain.length}B dave=${dave} head=${plain.subarray(0, 8).toString("hex")}`);
 }
 
+/** Resends from the cache what this viewer NACKed; returns the RTCP still meant for the streamer. */
+function answerNacks(viewer: Member, msg: Buffer): Buffer | null {
+    const plain = decryptRtcp(msg, viewer.room);
+    if (!plain) return msg;
+    const streamers = peers(viewer).filter(o => o.streamer);
+    const now = Date.now();
+    const rest = serveNacks(plain, (ssrc, seq) => {
+        viewer.stats.nacked++;
+        for (const s of streamers) {
+            const pkt = s.sent.get(ssrc, seq);
+            if (!pkt) continue;
+            if (viewer.udp && viewer.resends.allow(ssrc, seq, now)) {
+                udp.send(pkt, viewer.udp.port, viewer.udp.address);
+                viewer.stats.resent++;
+            }
+            return true;
+        }
+        return false; // lost before reaching the server: only the streamer has it
+    });
+    return rest === plain ? msg : rest && encryptRtcp(rest, viewer.room);
+}
+
 udp.on("message", (msg, rinfo) => {
     if (ipDiscovery(msg, rinfo)) return;
     let m = byAddr.get(addrKey(rinfo));
@@ -1106,6 +1134,7 @@ udp.on("message", (msg, rinfo) => {
         || ssrc0 === (m.video?.audio_ssrc ?? -1) || ssrc0 === (m.video?.video_ssrc ?? -1);
     if (isPrimary || !m.udp) m.udp = rinfo;
 
+    let out: Buffer = msg;
     m.stats.packets++;
     m.stats.bytes += msg.length;
     m.stats.byPt[kind] = (m.stats.byPt[kind] ?? 0) + 1;
@@ -1113,6 +1142,7 @@ udp.on("message", (msg, rinfo) => {
         const rtp = openRtp(msg, m.room.key);
         if (rtp) trackTwcc(m, rtp.exts, nowUs(), kind === "pt120");
         trackSeq(m, ssrc0, msg.readUInt16BE(2));
+        if (m.streamer && rtp && ssrc0 !== (m.video?.rtx_ssrc || m.rtxSsrc)) m.sent.put(ssrc0, msg.readUInt16BE(2), msg);
         diagnose(m, rtp?.payload, kind, msg.readUInt32BE(8));
         if (kind !== "pt120") {
             const combo = `${kind}:${msg.readUInt32BE(8)}`;
@@ -1121,12 +1151,16 @@ udp.on("message", (msg, rinfo) => {
         }
     } else if (!m.streamer && msg[1] === 205 && (msg[0] & 0x1f) === 15) {
         return; // transport-cc do espectador: quem dá o feedback a quem transmite é o servidor
+    } else if (!m.streamer) {
+        const rest = answerNacks(m, msg);
+        if (!rest) return;
+        out = rest;
     }
 
     const targets = m.streamer ? peers(m) : peers(m).filter(o => o.streamer);
     for (const o of targets) {
         if (!o.udp) continue;
-        udp.send(msg, o.udp.port, o.udp.address);
+        udp.send(out, o.udp.port, o.udp.address);
         m.stats.forwarded++;
     }
 });
@@ -1142,6 +1176,18 @@ function encryptRtcp(plain: Buffer, room: Room): Buffer {
     c.setAAD(plain.subarray(0, 8));
     const enc = Buffer.concat([c.update(plain.subarray(8)), c.final()]);
     return Buffer.concat([plain.subarray(0, 8), enc, c.getAuthTag(), nonce]);
+}
+
+function decryptRtcp(msg: Buffer, room: Room): Buffer | null {
+    if (msg.length < 28) return null; // header (8) + tag (16) + nonce (4)
+    try {
+        const d = createDecipheriv("aes-256-gcm", room.key, Buffer.concat([msg.subarray(msg.length - 4), Buffer.alloc(8)]));
+        d.setAAD(msg.subarray(0, 8));
+        d.setAuthTag(msg.subarray(msg.length - 20, msg.length - 4));
+        return Buffer.concat([msg.subarray(0, 8), d.update(msg.subarray(8, msg.length - 20)), d.final()]);
+    } catch {
+        return null;
+    }
 }
 
 function buildRemb(bps: number, ssrcs: number[]): Buffer {
@@ -1280,8 +1326,8 @@ setInterval(() => {
             }
             if (!m.stats.packets) continue;
             const kbps = m.kbps;
-            log(`udp ${m.userId}${m.streamer ? " (transmite)" : ""}: ${m.stats.packets} pkts ${kbps} kbps repassados=${m.stats.forwarded} ${JSON.stringify(m.stats.byPt)}`);
-            m.stats = { packets: 0, bytes: 0, byPt: {}, forwarded: 0 };
+            log(`udp ${m.userId}${m.streamer ? " (transmite)" : ""}: ${m.stats.packets} pkts ${kbps} kbps repassados=${m.stats.forwarded}${m.stats.nacked ? ` perdas pedidas=${m.stats.nacked} reenviadas=${m.stats.resent}` : ""} ${JSON.stringify(m.stats.byPt)}`);
+            m.stats = { packets: 0, bytes: 0, byPt: {}, forwarded: 0, nacked: 0, resent: 0 };
         }
     }
     rtts.sort((a, b) => a - b);
