@@ -37,6 +37,7 @@ let consoleHooked = false;
 let buffer: LogEntry[] = [];
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let mediaTimer: ReturnType<typeof setInterval> | null = null;
+let lastMediaError = "";
 
 function getHelper(): LogHelper | null {
     const helpers = (window as { VencordNative?: { pluginHelpers?: Record<string, unknown>; }; })
@@ -123,8 +124,15 @@ function flush(): void {
 async function sampleMedia(): Promise<void> {
     if (!capturing) return;
     try {
-        if (mediaConnectionCount() > 0) push("info", "media", stringifyArg(await mediaSnapshot(true)));
-    } catch {
+        if (mediaConnectionCount() > 0) {
+            // Uma linha por conexão (voz e transmissão), para o limite de tamanho não cortar a última.
+            for (const conn of await mediaSnapshot(true)) push("info", "media", stringifyArg(conn));
+        }
+        lastMediaError = "";
+    } catch (e) {
+        const msg = String(e);
+        if (msg !== lastMediaError) push("warn", "media", `falha ao coletar estatísticas: ${msg}`);
+        lastMediaError = msg;
     }
 }
 

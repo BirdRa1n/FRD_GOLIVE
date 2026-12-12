@@ -13,6 +13,7 @@
   "include": [
     "src/types.ts",
     "src/logScrub.ts",
+    "src/mediaStats.ts",
     "src/version.ts"
   ]
 }

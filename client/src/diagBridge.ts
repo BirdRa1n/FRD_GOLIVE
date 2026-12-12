@@ -1,6 +1,7 @@
 
 import { FluxDispatcher } from "@webpack/common";
 
+import { summarizeStats } from "./mediaStats";
 import { redact, startStreamProbe, stopStreamProbe } from "./probe/streamProbe";
 import { settings } from "./settings";
 
@@ -49,17 +50,6 @@ function findStore(name: string): any {
     return store;
 }
 
-const WATCH_FIELDS = /bitrate|frameRate|frames|resolution|quality|bytes|packets|nack|pli|codec|roundTrip|available/i;
-
-function watchView(value: any): any {
-    if (!value || typeof value !== "object") return value ?? null;
-    const out: any = { type: value.type };
-    for (const [k, v] of Object.entries(value)) {
-        if (WATCH_FIELDS.test(k)) out[k] = v;
-    }
-    return out;
-}
-
 function mediaConnections(): any[] {
     const engine = findStore("MediaEngineStore").getMediaEngine?.();
     return [...((engine?.connections ?? []) as any[])];
@@ -99,9 +89,7 @@ export async function mediaSnapshot(trim: boolean): Promise<any[]> {
         }
         out.push({
             ...connView(c),
-            transport: stats?.transport ? watchView(stats.transport) : null,
-            outbound: ((stats?.rtp?.outbound ?? []) as any[]).map(watchView),
-            inbound: ((stats?.rtp?.inbound ?? []) as any[]).map(watchView),
+            ...summarizeStats(stats),
         });
     }
     return out;

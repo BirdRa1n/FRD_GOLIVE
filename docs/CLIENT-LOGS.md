@@ -24,7 +24,10 @@ was down arrives on the next successful cycle.
   Discord's `RTCConnection`, `RTCControlSocket` and `Connection` loggers.
 - A closed list of Flux events: `CONNECTION_CLOSED`/`RESUMED`, `RTC_CONNECTION_*`, `STREAM_*`.
 - Uncaught errors, rejected promises and network online/offline changes.
-- A media stats sample every 30 s while there is a media connection.
+- A media stats sample every 30 s, one line (`s: "media"`) per media connection: ping,
+  packets sent/received/lost, bitrate, and encryption failures, for the user and for each
+  person they receive. The microphone level and speech detection are recorded only for the
+  user's own outgoing audio. If sampling fails, the error is logged once as a `warn`.
 
 Native `discord_voice` log files and the main process console are **not** collected.
 
