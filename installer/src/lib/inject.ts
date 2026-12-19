@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { app } from "electron";
 
@@ -21,16 +21,32 @@ export function ensureBundledDist(): void {
     cpSync(src, dest, { recursive: true });
 }
 
+/** Com uma cópia local disponível, não espera a rede além disto. */
+const CLI_REFRESH_TIMEOUT_MS = 30_000;
+
+/**
+ * Baixa sempre a versão mais recente do CLI (as correções dele não dependem de release nossa).
+ * A cópia da pasta temporária só serve de reserva quando o download falha (ex.: sem rede).
+ */
 export async function downloadInstallerCli(): Promise<string> {
     const dir = join(app.getPath("temp"), "frd-golive");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, installerCliName());
-    if (existsSync(file)) return file;
+    const partial = `${file}.download`;
+    const hasCopy = existsSync(file);
 
-    const res = await fetch(installerCliUrl());
-    if (!res.ok) throw new Error(`download do instalador falhou (${res.status})`);
-    writeFileSync(file, Buffer.from(await res.arrayBuffer()));
-    if (process.platform !== "win32") chmodSync(file, 0o755);
+    try {
+        const res = await fetch(installerCliUrl(), hasCopy ? { signal: AbortSignal.timeout(CLI_REFRESH_TIMEOUT_MS) } : {});
+        if (!res.ok) throw new Error(`download do instalador falhou (${res.status})`);
+        // Grava ao lado e renomeia: um download interrompido nunca vira a cópia usada.
+        writeFileSync(partial, Buffer.from(await res.arrayBuffer()));
+        if (process.platform !== "win32") chmodSync(partial, 0o755);
+        renameSync(partial, file);
+    } catch (err) {
+        rmSync(partial, { force: true });
+        if (!hasCopy) throw err;
+        console.warn("Não deu para atualizar o CLI do Vencord; usando a cópia local.", err);
+    }
     return file;
 }
 
